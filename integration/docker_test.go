@@ -446,8 +446,9 @@ func TestDockerRealClientTwoMirrorBackupSyncRestoreAndRecover(t *testing.T) {
 		t.Fatalf("unexpected anchored recovery output:\n%s", earlierOutput)
 	}
 
-	if output := backupFailure("verify", "--minimum-mirrors", "1"); !strings.Contains(output, "fetch") {
-		t.Fatalf("primary-remote outage was not observed by ordinary verification:\n%s", output)
+	backupCommand("verify", "--minimum-mirrors", "1")
+	if output := backupFailure("pull"); !strings.Contains(output, "fetch") {
+		t.Fatalf("primary-remote outage was not observed by explicit pull:\n%s", output)
 	}
 	// The runbook must work with neither the old checkout/source nor another
 	// mirror available. Keep their preserved bytes out of the rescue paths.

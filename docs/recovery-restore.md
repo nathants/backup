@@ -1,5 +1,10 @@
 # Restore after losing the primary Git service
 
+An intact local metadata checkout can still run `backup verify` and `backup restore`
+while the primary is unavailable. Those commands use validated local history; they
+do not need recovery or remote repinning. Use this procedure when the checkout is
+also lost or unusable.
+
 Read this after `backup recover` has successfully reconstructed a selected tip from
 an object mirror. Recovery reconstructs **metadata**, not source files. Its output
 is a bare Git repository with `refs/backup/recovered-tip`, not a ready-to-use

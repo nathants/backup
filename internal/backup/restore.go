@@ -66,11 +66,10 @@ func Restore(ctx context.Context, options Options, request RestoreRequest) (Rest
 		return result, err
 	}
 	defer func() { _ = run.close() }()
-	txn, err := run.loadTransaction()
-	if err != nil {
+	if _, err := run.loadTransaction(); err != nil {
 		return result, err
 	}
-	head, history, err := run.validatedHead(txn == nil || !txn.LocalAccepted)
+	head, history, err := run.validatedHead()
 	if err != nil {
 		return result, err
 	}

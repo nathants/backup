@@ -61,6 +61,90 @@ Each repository and its prefixes across all mirrors have **one authoritative wri
 
 A replacement machine may take over explicitly: retire/revoke the old writer, recover validated metadata, freshly verify the mirrors and rebuild the operational ledger, then enable the replacement writer. Ownership is not a permanent physical-machine identity.
 
+## Primary metadata access
+
+Planning and reading use validated local history. `add`, `replan`, `diff`, and
+`find` never contact the primary Git remote. `restore`, `verify`, and `sync` also
+use local metadata, while retaining their mirror I/O, decryption, exact pending-edge
+pins, and operational-state validation. In the single-writer workflow, local metadata
+is normally current; these commands neither fetch nor silently adopt a remote tip.
+
+`backup pull` is the explicit update operation for an established repository. Under
+the local lock it refuses any pending transaction and any dirty metadata worktree,
+even if the remote would be unchanged. It fetches, validates the complete required
+history, requires the local head to be an ancestor, and uses the existing durable
+allowlisted materialization to fast-forward. It never merges, discards configuration,
+or changes a pending plan's base. Unpublished preparation cannot pull; it must
+publish its own genesis. A failed remote validation may retain fetched Git objects
+and remote-tracking refs, but never exposes an unvalidated tree as local HEAD.
+
+For a pending, not-yet-confirmed publication, `commit` checks primary access before
+large staged-catalog validation, capture, or upload. Normal local locking and recovery
+of interrupted materialization still occur first. It reads only the small control
+record for this preflight; full transaction/staging validation still precedes all
+publication work. The hardened Git runner queries the trusted remote's advertised
+branch without fetching objects or binding an initial origin, requiring that only
+the configured branch is published. First publication retains that checked trusted
+configuration for the later durable pin instead of rereading a changed destination.
+Missing/invalid credentials, wrong region, unavailable resources, or an unexpected
+publication base fail with staging preserved. Unattempted first publication requires
+an empty primary; later unattempted publication requires the exact saved base.
+
+Inspect a base mismatch before acting. After a validated primary advance, explicitly
+reset unpublished work, pull, and restage using add or repair as appropriate; there
+is no automatic rebase. This expected-base requirement applies to unattempted
+publication. An uncertain previous push retains validated history reconciliation
+and safe retry, including confirmation through a validated remote descendant; an
+advertised hash alone never marks the transaction confirmed.
+
+The access probe does not establish history validity, prove future write permission,
+or reserve the remote tip. Actual publication keeps its fast-forward/CAS boundary
+and validated confirmation. `git-remote-aws` enforces one branch, rejects forced or
+non-fast-forward publication, and publishes under a fenced DynamoDB lease. If its
+DynamoDB pointer is missing, compatible retained S3 manifests may allow the helper
+to reconstruct it; incompatible retained history is rejected. Out-of-band AWS state
+loss or rollback is an operational recovery incident, not an outcome of normal helper
+operations. Preserve local history and staging and investigate the retained primary
+evidence. Backup does not guarantee protection against arbitrary direct AWS mutations
+or total loss of retained evidence, and adds no separate automatic recovery protocol.
+
+No-pending-work commits remain local, and a durably confirmed push can finish mirror
+work without the primary. A confirmed genesis that hands off a new data transaction
+checks access and the new base again before capture. A pending plan that eventually
+captures no changes still receives the preflight because its final content is not
+known at startup.
+
+Both repair commands select against validated local history. Metadata repair also
+uses the validated local HEAD's recipient policy, even when the primary is newer.
+It never advances HEAD or rewrites the checkout. Without an accepted pending local
+commit, repair proves that the local HEAD used for selection and recipients belongs
+to validated primary history. Repair of the accepted pending edge, or with a HEAD
+moved independently of that accepted commit, also requires this publication proof.
+These checks may fetch and validate remote history but never materialize it; an
+unpublished local head cannot become eligible merely because it is locally valid.
+Historical edges beneath an accepted pending tip rely on the transaction's established
+base; replacing the exact pending-edge representation remains explicit. After recipient
+changes published from another checkout, resolve pending work and explicitly pull
+before generating fresh repair ciphertext. A lagging checkout still uses its local
+recipient policy; repair is not an implicit recipient-policy update.
+
+Data repair requires the exact local base at the primary before starting or extending
+an unattempted repair, including reuse of an already staged part. A stale base is
+refused before mirror I/O, preserving HEAD, the worktree, and staging; repair does
+not rebase or adopt newer history. Forward repair of an attempted publication requires
+local HEAD to remain at the pending revision and retains its reconciliation and
+exact-primary-tip requirements. Publishing the repair's own new commit may advance
+HEAD. Recovery of a previously recorded interrupted materialization remains intact;
+this is not a new implicit pull.
+
+Only explicit `pull` adopts a newer primary tip. Finish or explicitly reset pending
+work before using it. Uncertain-reset primary checks remain in place. There is no
+separate `backup push`: commit/repair continue coordinating data, primary publication,
+and self-contained mirror completion. Mirror credentials and availability policy
+are unchanged. Operators supply credentials and region through the configured
+transport; missing credentials never authorize selecting another identity or
+provisioning storage.
+
 ## Build and trusted local configuration
 
 Builds use the published GitHub dependency versions pinned in `go.mod`. Local replacements are temporary development overrides only while actively changing an unpublished shared dependency, and must be removed before committing its published dependency update.
@@ -197,7 +281,7 @@ After accepting history, resolve named revisions once and prove membership in it
 
 Diff consumes the validated-ancestor cache read-only, without publishing cache changes. Interrupted alternate-spool cleanup also reuses this cache. Both retain anchor/selected-state validation and full-history fallback; cached history cannot authorize an unrelated plan base.
 
-Inspect fetched Git objects with plumbing commands before exposing them to a worktree; never checkout an unvalidated remote tree. Invoke Git with a sanitized environment, disabled hooks and filters, literal path handling, and the fixed branch/remote configuration. Before materializing a fetched fast-forward, require a clean metadata worktree relative to the current local commit, including canonical file bytes/types/modes and absence of unrelated untracked paths. Refuse with the changed paths before recording materialization intent or moving the local branch; preserve local configuration edits and any existing add plan. Do not merge or discard edits automatically. An unchanged remote still permits the normal mutable-configuration edit/add workflow. After validation, materialize only the allowlisted blobs through controlled atomic file writes.
+Inspect fetched Git objects with plumbing commands before exposing them to a worktree; never checkout an unvalidated remote tree. Invoke Git with a sanitized environment, disabled hooks and filters, literal path handling, and the fixed branch/remote configuration. Before materializing a fetched fast-forward, require a clean metadata worktree relative to the current local commit, including canonical file bytes/types/modes and absence of unrelated untracked paths. Refuse with the changed paths before recording materialization intent or moving the local branch; preserve local configuration edits and any existing add plan. Do not merge or discard edits automatically. Explicit pull refuses dirty metadata even when the remote is unchanged; the local edit/add workflow never contacts the primary. After validation, materialize only the allowlisted blobs through controlled atomic file writes.
 
 Validate every candidate file and all cross-file invariants before materialization. Write each file atomically with a unique temp file, fsync, rename, and containing-directory fsync. The Git commit is the atomic metadata revision boundary: interrupted pre-commit materialization is detected from durable staging and completed or rolled back before any later operation; a mixed working tree is never committed.
 
@@ -293,7 +377,7 @@ Within one locked runtime, acknowledgement-only saves reuse the current successf
 
 A small private `preparation.json` pins the exact initial `FORMAT` hash and identifies this intentionally unborn state. Before first publication, `add`, `replan`, `diff`, and `reset` work locally without remotes or credentials. Add permits absent trusted configuration; if supplied, it validates it locally to exclude filesystem destinations, without opening mirrors or loading credentials. They use the normal bounded scanner and file-backed path plan against empty catalogs, reject unrelated metadata edits, preserve identity/recipient checks, and never guess that a repository missing its preparation record is fresh. Reset discards the plan, not initialization or configuration. `init` refuses every nonempty existing metadata directory; it never deletes one or resumes publication.
 
-The first `backup commit` requires an add plan, nonempty valid recipient chains, and complete trusted Git/mirror configuration. It checks that mutable metadata still matches the add-time plan. Before writing the destination pin, native Git validates the configured literal branch name; the config parser's bounded lexical grammar alone is not sufficient. Invalid names leave the preparation record, add plan, origin, and HEAD unchanged, so configuration can be corrected and retried or reset. Valid slash-containing names such as `archive/home` are supported by both backup and the current helper; use a helper with that support before first publication. Existing durable pins are never cleared automatically. If the planned `mirrors.tsv` is empty, this first commit fills it from the trusted mirror configuration; a nonempty table must already match exactly. Recipient edits still require another `add`; ignore-only edits may use `replan`. The selected source path set is unchanged even when configuration or source files are created after the last add/replan.
+The first `backup commit` requires an add plan, nonempty valid recipient chains, complete trusted Git/mirror configuration, and a successful primary-access preflight against an empty remote. It checks that mutable metadata still matches the add-time plan. Before writing the destination pin, native Git validates the configured literal branch name; the config parser's bounded lexical grammar alone is not sufficient. Invalid names leave the preparation record, add plan, origin, and HEAD unchanged, so configuration can be corrected and retried or reset. Valid slash-containing names such as `archive/home` are supported by both backup and the current helper; use a helper with that support before first publication. Existing durable pins are never cleared automatically. If the planned `mirrors.tsv` is empty, this first commit fills it from the trusted mirror configuration; a nonempty table must already match exactly. Recipient edits still require another `add`; ignore-only edits may use `replan`. The selected source path set is unchanged even when configuration or source files are created after the last add/replan.
 
 First commit durably pins Git destination/branch before configuring `origin`, then internally creates and publishes the existing empty genesis and its full encrypted metadata bundle. Only after at least one mirror completes that base does it capture the saved first data plan and publish the ordinary snapshot/delta. The first command reports success for the selected snapshot, not for bootstrap alone. A disappeared/unsupported entire plan still fails unless add explicitly allowed emptiness; an explicitly empty plan may complete at genesis when its final metadata is identical. All committed-format rules remain unchanged, including empty genesis catalogs, at least one genesis mirror, and incremental later edges. No second operator commit command is needed on the healthy path.
 
@@ -313,7 +397,7 @@ Git setup `HEAD`, `config`, exclusion file, and initial directories are fsynced 
 
 `backup add`:
 
-- acquires the local repository lock and validates local preparation, or fetches/validates metadata base state after first publication;
+- acquires the local repository lock and validates local preparation or the local metadata base after first publication, without fetching;
 - scans and hashes every included regular file to create a provisional, lexically path-sorted plan;
 - validates and captures the exact candidate bytes of mutable tracked configuration (`ignore`, `.publickeys`, and `mirrors.tsv`), rejecting any unrelated dirty or untracked metadata worktree state;
 - stages only the exact selected path set, provisional metadata used by `diff` and later warnings, configuration bytes, base commit (absent during local preparation), and `--allow-empty` choice—no plaintext payload or ciphertext;
@@ -361,11 +445,11 @@ Timeouts, credentials/TLS failures, missing checksum capabilities, and ordinary 
 
 A Git push that succeeds before metadata-mirror completion leaves resumable finalization state; it is not reported as a complete successful backup until the mirror invariant holds. The primary Git fast-forward push is always mandatory: object mirrors are disaster-recovery replicas, not an alternate concurrency authority. If Git is unavailable, retain durable state and resume later rather than accepting an offline/divergent revision. Uploaded but unreferenced immutable objects are harmless and never deleted.
 
-Accidental overlapping writers still meet the fast-forward/CAS boundary; this is a safety defense, not support for multiple authoritative owners. Once a Git push intent has been durably recorded, `reset` refuses while the outcome is unavailable, still at the base, or contains the candidate; it may abandon the candidate only when a different validated descendant of the base proves that the candidate permanently lost that boundary. No-op add/commit/reset operations succeed cleanly except that commit cannot hide an unfinished forward repair.
+Accidental overlapping writers still meet the fast-forward/CAS boundary; this is a safety defense, not support for multiple authoritative owners. Once a Git push intent has been durably recorded, `reset` refuses while the outcome is unavailable, still at the base, or contains the candidate; it may abandon the candidate only when a different validated descendant of the base proves that the candidate permanently lost that boundary. No-op add/reset operations and commit with no pending transaction succeed cleanly, except that commit cannot hide an unfinished forward repair. A pending plan requires primary preflight even when capture ultimately finds no changes.
 
 If an integrity incident makes a published pending revision impossible to finalize, an explicit `repair data` may advance through it. First obtain healthy repair bytes without altering pending staging, resolve/confirm the pending Git push and require its exact primary tip, then durably record a forward-repair anchor. Publish the pending revision's metadata bundle alone and checksum-verify its complete chain on one mirror before retiring its transaction. This preserves the exact published commit and recovery edge without reporting its damaged data revision successful. The durable anchor blocks ordinary backups across cleanup/restart gaps until a verified repair descendant completes. Primary Git publication remains mandatory, and `reset` never abandons the published revision.
 
-A repair candidate is eligible only after fresh verification of its complete candidate data catalog plus its base metadata chain; it must not require a falsely healthy base data catalog. When several relocations are needed before any mirror can be complete, repeated `repair data` calls accumulate parts in the same unpublished repair candidate; retrying an already staged part reuses its durable bytes/key. No partial repair is reported successful. Once a repair has a local commit, resume it with `commit` (or use explicit forward repair if a new incident affects its published tip). `find`, verification, restore, sync, and metadata repair remain available during pending publication; once the transaction's local commit is accepted, read operations validate the local accepted tip without fetching or materializing another tip over the transaction. Metadata repair of the pending tip requires proof that its Git publication occurred.
+A repair candidate is eligible only after fresh verification of its complete candidate data catalog plus its base metadata chain; it must not require a falsely healthy base data catalog. When several relocations are needed before any mirror can be complete, repeated `repair data` calls accumulate parts in the same unpublished repair candidate; retrying an already staged part reuses its durable bytes/key. No partial repair is reported successful. Once a repair has a local commit, resume it with `commit` (or use explicit forward repair if a new incident affects its published tip). `find`, verification, restore, sync, and metadata repair remain available during pending publication. Read operations always validate local history without fetching or materializing another tip. Metadata repair retains the non-materializing publication-proof checks described in [Primary metadata access](#primary-metadata-access).
 
 While a transaction is pending, its exact staged metadata manifest hash and object ID pin the only physical representation eligible to complete that Git edge. Verification, sync, commit finalization, and forward-repair retirement do not substitute another manifest merely because it declares the same commit and has matching object checksums. Before finalizing from a completion-ledger row, commit freshly checks an individual mirror's complete data catalog and metadata chain with that pending pin; a commit ID in the ledger alone does not authorize staging cleanup. An explicit `repair metadata` may replace the pin: it first decrypts/imports and validates its locally rebuilt representation, publishes its parts and manifest, then atomically adopts durable replacement staging and its actual destination acknowledgements into the existing transaction. Old staging remains until transaction cleanup. Interrupted pre-adoption repair leaves the old pin intact and may be retried; post-adoption commit resumes from the new pin. This adds no permanent provenance store, signing keys, object-format change, or restore prerequisite.
 
@@ -443,7 +527,7 @@ Bit-flip repair is by immutable relocation, never overwrite:
 
 If no healthy copy exists, hashes cannot reconstruct lost pack bytes and data-pack repair fails honestly. For local disks, `~/repos/mirror` remains the lower-layer redundancy/repair mechanism. S3/R2 provide their own media-integrity systems, while backup still performs end-to-end verification.
 
-Metadata-bundle repair does not modify canonical Git catalogs. Newly regenerated representations always use today's validated HEAD recipient chains, even for a historical Git edge; copying existing ciphertext preserves its original recipients. It may copy a healthy exact representation, or—when the exact validated Git base/tip object graph is available—generate, encrypt, split, and publish a new immutable representation for the same edge. Accept it only after recovery reconstructs the exact declared commits; leave every old manifest and part untouched. If neither healthy representation nor the required Git objects survive, repair fails honestly.
+Metadata-bundle repair does not modify canonical Git catalogs. Newly regenerated representations always use the current validated local HEAD's recipient chains, even for a historical Git edge; copying existing ciphertext preserves its original recipients. Primary publication checks do not adopt a newer remote recipient policy. It may copy a healthy exact representation, or—when the exact validated Git base/tip object graph is available—generate, encrypt, split, and publish a new immutable representation for the same edge. Accept it only after recovery reconstructs the exact declared commits; leave every old manifest and part untouched. If neither healthy representation nor the required Git objects survive, repair fails honestly.
 
 The ordinary network client has no effective overwrite/delete capability against existing protected remote objects. Filesystem writes use create-only publication too, but direct disk access is the accepted security exception described above. For data packs, `backup repair` uses the ordinary profiles to read a healthy source and create immutable objects at each destination, then creates a normal fast-forward relocation commit. For metadata bundles it publishes only the alternate physical representation described above and creates no Git-history edge.
 
@@ -535,7 +619,7 @@ Each handled request emits one structured log with its actual response status. I
 
 ## `git-remote-aws` integration
 
-Use the existing public `git-remote-aws` project and preserve readability of its existing repositories, keys, ciphertext, and S3/DynamoDB object layout. The shared key-chain feature intentionally changes key configuration and disjoint secret-source selection, not the encrypted wire format or storage protocol. Backup verifies that its candidate commit is the current local metadata branch, then pushes `refs/heads/<branch>:refs/heads/<branch>` because the helper accepts branch rather than raw commit-ID sources. The helper reads `.publickeys` from the exact commit being pushed, selects chain tips for encryption, and checks retained-chain extensions against the previously published tip. A previously published commit with no `.publickeys` entry adopts the selected tip policy; a present empty, malformed, or non-regular entry fails rather than masquerading as absence. This helper compatibility case does not relax backup’s canonical seven-blob history. It rejects staged/unstaged recipient edits, including during no-op push discovery; read-only fetch/clone remain available. Backup builds commit trees directly from validated candidates, never from Git's index. Commit/fetch/reset materialization synchronizes the derived index to the accepted commit, or empties it for an unborn branch, and fsyncs it before clearing recovery state. Manual Git staging inside `.backup` is unsupported and may be replaced during materialization; edit mutable configuration files and use `backup add`/`commit` instead. The helper permits an absent index, but an existing index and the actual working recipient file must agree with the pushed policy. Before encryption/upload the helper verifies the generated bundle's advertised tip agrees with the commit used for ancestry, identity, and recipients; a concurrent local branch advance fails rather than publishing a mismatched bundle. Backup validates every metadata-history transition, including recipient chains. Its S3/DynamoDB state remains only the mandatory concurrency authority, while the object-mirror bundle chain provides disaster recovery.
+Use the existing public `git-remote-aws` project and preserve readability of its existing repositories, keys, ciphertext, and S3/DynamoDB object layout. The shared key-chain feature intentionally changes key configuration and disjoint secret-source selection, not the encrypted wire format or storage protocol. Backup verifies that its candidate commit is the current local metadata branch, then pushes `refs/heads/<branch>:refs/heads/<branch>` because the helper accepts branch rather than raw commit-ID sources. The helper reads `.publickeys` from the exact commit being pushed, selects chain tips for encryption, and checks retained-chain extensions against the previously published tip. A previously published commit with no `.publickeys` entry adopts the selected tip policy; a present empty, malformed, or non-regular entry fails rather than masquerading as absence. This helper compatibility case does not relax backup’s canonical seven-blob history. It rejects staged/unstaged recipient edits, including during no-op push discovery; read-only fetch/clone remain available. Backup builds commit trees directly from validated candidates, never from Git's index. Commit/pull/reset materialization synchronizes the derived index to the accepted commit, or empties it for an unborn branch, and fsyncs it before clearing recovery state. Manual Git staging inside `.backup` is unsupported and may be replaced during materialization; edit mutable configuration files and use `backup add`/`commit` instead. The helper permits an absent index, but an existing index and the actual working recipient file must agree with the pushed policy. Before encryption/upload the helper verifies the generated bundle's advertised tip agrees with the commit used for ancestry, identity, and recipients; a concurrent local branch advance fails rather than publishing a mismatched bundle. Backup validates every metadata-history transition, including recipient chains. Its S3/DynamoDB state remains only the mandatory concurrency authority, while the object-mirror bundle chain provides disaster recovery.
 
 ## Operator commands
 
@@ -558,6 +642,13 @@ backup commit --root /data
 ```
 
 Optional operational controls include `--spool-directory` for a trusted alternate plaintext-spool parent and `--space-reserve-bytes` for retained free-space headroom.
+
+Update local metadata only when needed, with no pending transaction or metadata
+edits. Normal single-writer backups do not require this step:
+
+```sh
+backup pull --root /data
+```
 
 Find paths, or discard an unpublished transaction when the transaction rules permit it:
 
@@ -586,7 +677,7 @@ backup repair metadata --root /data --destination local --revision COMMIT
 
 Recovery and metadata repair require an eligible recipient secret key.
 
-After losing the primary Git service, follow [Restore from recovered metadata](recovery-restore.md) before trying to restore files. `recover` publishes a validated bare repository with `refs/backup/recovered-tip`, not a managed checkout. The tested manual procedure checks the exact external anchor, promotes a branch/HEAD without replacing existing history, makes a fresh checkout, preserves trusted mirror pins while explicitly repinning the local metadata source, and restores using only that recovered metadata and a surviving mirror. Do not run `init`, reuse damaged staging, or treat rescue setup as permission to resume production writes. The original source tree and primary may remain unavailable throughout; production takeover still requires retiring the old writer, restoring the mandatory primary authority, and freshly rebuilding the ledger through verification.
+If the primary Git service is unavailable but the local metadata checkout is intact, `verify` and `restore` can use it directly; no recovery or repinning is needed. If the checkout is also lost, follow [Restore from recovered metadata](recovery-restore.md) before trying to restore files. `recover` publishes a validated bare repository with `refs/backup/recovered-tip`, not a managed checkout. The tested manual procedure checks the exact external anchor, promotes a branch/HEAD without replacing existing history, makes a fresh checkout, preserves trusted mirror pins while explicitly repinning the local metadata source, and restores using only that recovered metadata and a surviving mirror. Do not run `init`, reuse damaged staging, or treat rescue setup as permission to resume production writes. The original source tree and primary may remain unavailable throughout; production takeover still requires retiring the old writer, restoring the mandatory primary authority, and freshly rebuilding the ledger through verification.
 
 Errors are concise stderr messages with nonzero status, not Go panics or stack traces. `backup COMMAND -h` or `--help`, including `repair data` and `repair metadata`, prints that command's synopsis, registered flags/defaults, and relevant safety notes to stdout and exits successfully without opening repository/configuration/secret state or performing network operations. Top-level help lists commands; `repair --help` lists its two subcommands. Help-output failures remain errors. Options precede positional arguments, matching Go's standard flag parser. Escape control characters in every untrusted path/key/error before terminal output, use structured encodings for machine/audit logs, and never log authorization headers, credentials, recipient secrets, or raw key material.
 

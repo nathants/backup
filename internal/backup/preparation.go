@@ -11,7 +11,6 @@ import (
 
 	"backup/internal/filesystem"
 	"backup/internal/format"
-	"backup/internal/localconfig"
 	"backup/internal/objectstore"
 	"backup/internal/repository"
 )
@@ -187,9 +186,9 @@ func (run *runtime) startGenesis(ctx context.Context, txn *transaction) error {
 	if _, err := initial.PublicKeys.Latest(); err != nil {
 		return err
 	}
-	config, err := localconfig.Load(run.options.ConfigPath)
-	if err != nil {
-		return err
+	config := run.config
+	if config.GitRemote == "" {
+		return fmt.Errorf("first publication primary configuration was not loaded")
 	}
 	if err := run.requirePlanOutsideFilesystemMirrors(txn.Plan, config); err != nil {
 		return err
@@ -227,7 +226,6 @@ func (run *runtime) startGenesis(ctx context.Context, txn *transaction) error {
 	if err := run.repo.BindInitialRemote(config.GitRemote, config.Branch); err != nil {
 		return err
 	}
-	run.config = config
 	next := newTransaction("genesis", "", run.options.Now().UTC())
 	mirrorRef, err := run.ensureContentAddressedStagedBytes("candidate/initial-mirrors-", "", mirrorBytes, stagedFileRef{})
 	if err != nil {

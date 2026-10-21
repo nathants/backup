@@ -68,7 +68,7 @@ func TestValidatedHistoryReuse(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer func() { _ = run.close() }()
-		_, history, err := run.validatedHead(false)
+		_, history, err := run.validatedHead()
 		if err != nil {
 			t.Fatal(err)
 		}

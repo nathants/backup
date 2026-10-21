@@ -16,11 +16,17 @@ import (
 
 func Commit(ctx context.Context, options Options) (SnapshotResult, error) {
 	defer startProgress(&options, "commit")()
+	if err := ctx.Err(); err != nil {
+		return SnapshotResult{}, err
+	}
 	run, err := openRuntime(options, true)
 	if err != nil {
 		return SnapshotResult{}, err
 	}
 	defer func() { _ = run.close() }()
+	if err := run.preflightCommitPrimary(); err != nil {
+		return SnapshotResult{}, err
+	}
 	txn, err := run.loadTransaction()
 	if err != nil {
 		return SnapshotResult{}, err
@@ -42,9 +48,7 @@ func Commit(ctx context.Context, options Options) (SnapshotResult, error) {
 			return SnapshotResult{}, run.movedBaseError(head, txn)
 		}
 	}
-	// Refuse a reachable read-only disk before capture or any upload. An
-	// unpinned first publication has no trusted mirrors loaded yet;
-	// startGenesis repeats this check once it loads them, before binding.
+	// Refuse a reachable read-only disk before capture or any upload.
 	if txn != nil || run.preparation != nil {
 		if err := run.requireWritableFilesystemMirrors(ctx, run.config.Mirrors); err != nil {
 			return SnapshotResult{}, err
@@ -55,9 +59,14 @@ func Commit(ctx context.Context, options Options) (SnapshotResult, error) {
 		if err != nil {
 			return SnapshotResult{}, err
 		}
+		// Finishing a confirmed genesis can hand off a new data publication.
+		// Its base must be checked even when genesis needed no primary access.
+		if err := run.preflightPrimaryPublication(txn); err != nil {
+			return SnapshotResult{}, err
+		}
 	}
 	if txn == nil {
-		head, history, err := run.validatedHead(false)
+		head, history, err := run.validatedHead()
 		if err != nil {
 			return SnapshotResult{}, err
 		}

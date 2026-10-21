@@ -275,13 +275,15 @@ func validateStreamCatalogs(state *State, limits format.Limits, workspace string
 	if err != nil {
 		return err
 	}
-	indexRefs, events, objects, objectPacks, packs := files[0], files[1], files[2], files[3], files[4]
+	writers := make([]*bufio.Writer, len(files))
+	for index, file := range files {
+		writers[index] = bufio.NewWriterSize(file, 256<<10)
+	}
+	indexRefs, events, objects, objectPacks, packs := writers[0], writers[1], writers[2], writers[3], writers[4]
 	closeAll := func() error {
 		var result error
-		for _, file := range files {
-			if file != nil {
-				result = errors.Join(result, file.Close())
-			}
+		for index, file := range files {
+			result = errors.Join(result, writers[index].Flush(), file.Close())
 		}
 		return result
 	}

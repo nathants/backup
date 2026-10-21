@@ -34,7 +34,8 @@ commands:
   add        scan and stage a snapshot
   replan     refresh selection without rehashing known files
   diff       show the staged snapshot diff
-  commit    publish the staged transaction
+  pull       fetch, validate, and fast-forward metadata explicitly
+  commit     publish the staged transaction
   reset      discard an unpublished transaction
   find       find snapshot paths by regular expression
   restore    restore selected paths safely
@@ -81,6 +82,8 @@ func run(ctx context.Context, arguments []string, stdout, stderr io.Writer) erro
 		err = runReplan(ctx, arguments, stdout, stderr)
 	case "diff":
 		err = runDiff(arguments, stdout, stderr)
+	case "pull":
+		err = runPull(ctx, arguments, stdout, stderr)
 	case "commit":
 		err = runCommit(ctx, arguments, stdout, stderr)
 	case "reset":
@@ -155,7 +158,7 @@ func runAdd(ctx context.Context, arguments []string, stdout, stderr io.Writer) e
 	flags := flag.NewFlagSet("add", flag.ContinueOnError)
 	common := addCommon(flags)
 	allowEmpty := flags.Bool("allow-empty", false, "permit a zero-entry snapshot")
-	if err := parseFlags(flags, arguments, stdout, "[OPTIONS]", "Build a provisional path plan without uploading content; commit captures only these paths.\n\n"+addSummaryText); err != nil {
+	if err := parseFlags(flags, arguments, stdout, "[OPTIONS]", "Build a provisional path plan without uploading content; commit captures only these paths.\n\n"+localMetadataHelpText+"\n\n"+addSummaryText); err != nil {
 		return err
 	}
 	if flags.NArg() != 0 {
@@ -213,7 +216,7 @@ func runDiff(arguments []string, stdout, stderr io.Writer) error {
 func runCommit(ctx context.Context, arguments []string, stdout, stderr io.Writer) error {
 	flags := flag.NewFlagSet("commit", flag.ContinueOnError)
 	common := addCommon(flags)
-	if err := parseFlags(flags, arguments, stdout, "[OPTIONS]", "Publish or resume the pending transaction. Success requires the primary Git push\nand a complete revision on at least one individual mirror."); err != nil {
+	if err := parseFlags(flags, arguments, stdout, "[OPTIONS]", "Publish or resume the pending transaction. Success requires the primary Git push\nand a complete revision on at least one individual mirror.\nCheck primary access and the publication base before capture or upload.\nNo primary access is needed for no-pending-work commits or confirmed-push mirror finalization."); err != nil {
 		return err
 	}
 	if flags.NArg() != 0 {
@@ -262,7 +265,7 @@ func runReset(arguments []string, stdout, stderr io.Writer) error {
 func runFind(arguments []string, stdout, stderr io.Writer) error {
 	flags := flag.NewFlagSet("find", flag.ContinueOnError)
 	common := addCommon(flags)
-	if err := parseFlags(flags, arguments, stdout, "[OPTIONS] REGEX [REVISION]", "Find canonical ./ paths matching REGEX. REVISION defaults to HEAD."); err != nil {
+	if err := parseFlags(flags, arguments, stdout, "[OPTIONS] REGEX [REVISION]", "Find canonical ./ paths matching REGEX. REVISION defaults to HEAD.\n\n"+localMetadataHelpText); err != nil {
 		return err
 	}
 	if flags.NArg() < 1 || flags.NArg() > 2 {
@@ -291,6 +294,7 @@ func runRestore(ctx context.Context, arguments []string, stdout, stderr io.Write
 	flags.BoolVar(&request.DryRun, "dry-run", false, "plan without object reads or writes")
 	flags.BoolVar(&request.Overwrite, "overwrite", false, "replace compatible existing leaves")
 	if err := parseFlags(flags, arguments, stdout, "[OPTIONS] --target DIRECTORY REGEX [REVISION]", `Restore only canonical ./ paths matching REGEX. REVISION defaults to HEAD.
+Use validated local metadata; run backup pull explicitly to update it from the primary.
 Existing leaves are refused unless --overwrite is explicit. Selected content is
 verified before publication; a late publication failure can leave a verified subset.
 
@@ -329,7 +333,7 @@ func runVerify(ctx context.Context, arguments []string, stdout, stderr io.Writer
 	common := addCommon(flags)
 	minimum := flags.Int("minimum-mirrors", 1, "required independently healthy mirrors")
 	full := flags.Bool("full", false, "fully decrypt filesystem mirrors and reconstruct their metadata; requires a secret key")
-	if err := parseFlags(flags, arguments, stdout, "[OPTIONS] [REVISION]", "Audit mirrors independently using backend checksum verification; report every mirror.\nREVISION defaults to HEAD. Protocol verification does not download encrypted bodies.\nWith --full, only filesystem mirrors can pass; verify every catalog pack and recover the exact metadata tip.\n\n"+resourceSafetyText+"\n\n"+decryptionHelpText); err != nil {
+	if err := parseFlags(flags, arguments, stdout, "[OPTIONS] [REVISION]", "Audit mirrors independently using backend checksum verification; report every mirror.\nREVISION defaults to HEAD. Protocol verification does not download encrypted bodies.\nWith --full, only filesystem mirrors can pass; verify every catalog pack and recover the exact metadata tip.\n\n"+localMetadataHelpText+"\n\n"+resourceSafetyText+"\n\n"+decryptionHelpText); err != nil {
 		return err
 	}
 	if flags.NArg() > 1 {
@@ -362,7 +366,7 @@ func runSync(ctx context.Context, arguments []string, stdout, stderr io.Writer) 
 	source := flags.String("source", "", "healthy source mirror (required)")
 	destination := flags.String("destination", "", "destination mirror (required)")
 	revision := flags.String("revision", "", "revision to synchronize (default HEAD)")
-	if err := parseFlags(flags, arguments, stdout, "[OPTIONS] --source MIRROR --destination MIRROR", "Copy a complete revision between distinct mirrors; never overwrites or deletes existing objects."); err != nil {
+	if err := parseFlags(flags, arguments, stdout, "[OPTIONS] --source MIRROR --destination MIRROR", "Copy a complete revision between distinct mirrors; never overwrites or deletes existing objects.\n\n"+localMetadataHelpText); err != nil {
 		return err
 	}
 	if flags.NArg() != 0 {
@@ -400,7 +404,11 @@ func runRepairData(ctx context.Context, arguments []string, stdout, stderr io.Wr
 	source := flags.String("source", "", "healthy source mirror (required)")
 	if err := parseFlags(flags, arguments, stdout, "[OPTIONS] --source MIRROR PACK_HASH PART_NUMBER", `Relocate healthy exact ciphertext to a new immutable key through a Git revision.
 PACK_HASH is the logical pack BLAKE2b-512 (128 lowercase hex); PART_NUMBER is zero-based.
-Existing objects are never overwritten or deleted.`); err != nil {
+Select against validated local metadata. A stale unpublished repair base is refused
+without advancing HEAD, rewriting the checkout, or discarding staging. Inspect and
+resolve pending work, then use backup pull explicitly to adopt newer primary history.
+Uncertain publication retains reconciliation; publishing the repair's own new commit
+may advance HEAD. Existing objects are never overwritten or deleted.`); err != nil {
 		return err
 	}
 	if flags.NArg() != 2 || *source == "" {
@@ -432,6 +440,12 @@ func runRepairMetadata(ctx context.Context, arguments []string, stdout, stderr i
 	revision := flags.String("revision", "", "exact metadata revision to republish (default HEAD)")
 	if err := parseFlags(flags, arguments, stdout, "[OPTIONS] --destination MIRROR", `Publish an alternate immutable representation of an exact validated metadata edge.
 Canonical Git history and existing representations remain unchanged.
+Select the edge and recipient policy from validated local history, whether or not
+work is pending. Primary publication checks may fetch and validate remote history
+but never advance HEAD or rewrite the checkout. Unpublished local history still
+requires publication proof. Use backup pull explicitly to update metadata, after
+finishing or explicitly resetting pending work. Pull recipient changes published
+elsewhere before generating fresh repair ciphertext.
 
 `+decryptionHelpText+"\n\n"+resourceSafetyText); err != nil {
 		return err

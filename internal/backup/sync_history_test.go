@@ -66,7 +66,7 @@ func TestHistoricalSyncRetainsNewerEvidenceAndAuditsSelectedRevision(t *testing.
 		t.Fatal(err)
 	}
 	defer func() { _ = run.close() }()
-	head, history, err := run.validatedHead(false)
+	head, history, err := run.validatedHead()
 	if err != nil {
 		_ = run.close()
 		t.Fatal(err)

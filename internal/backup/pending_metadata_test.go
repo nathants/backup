@@ -202,10 +202,19 @@ func TestForwardRepairRequiresPendingMetadataRepresentation(t *testing.T) {
 func TestPendingMetadataRepairAdoptsValidatedRepresentation(t *testing.T) {
 	h, pending, _ := pendingMetadataFixture(t, "git-push-confirmed")
 	ctx := context.Background()
+	_, remote := advanceTestMetadataRemote(t, h)
 	t.Setenv("GIT_REMOTE_AWS_SECRETKEY", fmt.Sprintf("%x", h.secretKey))
 	repaired, err := RepairMetadataEdge(ctx, h.options, "local", "HEAD")
 	if err != nil {
 		t.Fatal(err)
+	}
+	// Confirm publication through the fetched descendant without adopting it
+	// over the accepted pending tip that needs a replacement representation.
+	if fetched := strings.TrimSpace(runGit(t, "-C", h.options.repositoryPath(), "rev-parse", "refs/remotes/origin/main")); fetched != remote {
+		t.Fatalf("repair did not check the current primary history: %s", fetched)
+	}
+	if head := strings.TrimSpace(runGit(t, "-C", h.options.repositoryPath(), "rev-parse", "HEAD")); head != pending.LocalCommit || repaired.TipCommit != head {
+		t.Fatalf("repair advanced or retargeted the pending tip: head=%s repaired=%s", head, repaired.TipCommit)
 	}
 	adopted := loadTestTransaction(t, h.options)
 	if adopted.Metadata.ManifestHash != repaired.ManifestHash || adopted.Metadata.ManifestObjectID != repaired.ManifestObjectID || adopted.Metadata.ManifestHash == pending.Metadata.ManifestHash {

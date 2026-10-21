@@ -36,7 +36,7 @@ cat /private/keys/alice.public > /data/.backup/.publickeys
 ./backup commit --root /data
 ```
 
-`add`, `replan`, `commit`, `verify`, `restore`, `sync`, `recover` (including
+`add`, `replan`, `pull`, `commit`, `verify`, `restore`, `sync`, `recover` (including
 `--list`), and both `repair` commands report phases and available counters on stderr.
 Long waits emit a roughly five-second heartbeat; "still running" is not evidence
 of forward progress or durable completion. Progress is best-effort: a failed sink
@@ -51,6 +51,37 @@ next invocation or daily rollover. There is no byte cap. Disk-logging failures
 warn on stderr without changing the command's result. Logs contain paths and
 results, but no additional argument/environment dump; treat them as private
 local diagnostics, not a durable audit trail.
+
+`add`, `replan`, `diff`, and `find` use validated local metadata without contacting
+the primary Git remote. `restore`, `verify`, and `sync` also use local metadata;
+their mirror access and decryption requirements remain. With one authoritative
+writer, routine backup preparation needs no pull or primary credentials.
+
+Use `backup pull` explicitly when the local metadata needs updating. It fetches,
+validates, and fast-forwards only, refusing dirty metadata or any pending transaction.
+It never merges, discards edits, or rebases a plan. Pull is unavailable before first
+publication; `commit` publishes a new repository instead.
+
+Before loading large staged catalogs or capturing/uploading content, `commit`
+checks primary access and the pending publication base without fetching objects.
+Supply the intended credentials and region yourself. Failed access or a stale base
+leaves the plan intact; no credentials are discovered or loaded by backup on your
+behalf beyond the configured transport's normal credential sources. Publication
+still requires the real fast-forward push and its confirmation. An unattempted
+publication requires its expected base; uncertain publication retains validated
+reconciliation and safe retry. No-pending-work commits and mirror finalization after
+a confirmed push do not need primary access. A pending plan still needs the startup
+check even if capture later finds no changes. Out-of-band primary state loss or
+rollback is an operational recovery incident; this is not a guarantee against direct
+AWS mutations or total evidence loss. The helper may reconstruct a missing pointer
+from compatible retained manifests; see [Primary metadata access](docs/design.md#primary-metadata-access).
+
+Both repair commands select from validated local history. Metadata repair also uses
+the local HEAD's recipient policy, proving publication without adopting a newer
+primary tip or rewriting the checkout. Data repair refuses a stale unpublished base
+while preserving staging; only publication of its own repair commit advances HEAD.
+Use explicit pull to adopt newer primary history after resolving pending work.
+Pull recipient changes published elsewhere before generating fresh repair ciphertext.
 
 `add` fixes the selected paths; `commit` captures their current content. Git ignore
 rules apply even outside repositories. Incomplete Git metadata produces a warning
@@ -107,7 +138,8 @@ publish, and atomically adopt a replacement for that pending edge. A completion-
 commit ID alone never authorizes discarding pending staging. No additional keys or
 permanent local provenance database are needed for restore.
 
-For loss of the primary metadata service, follow
+An intact local checkout can verify and restore while the primary metadata service
+is unavailable. If the checkout is also lost, follow
 [recovery and restore](docs/recovery-restore.md). Recovery reconstructs metadata;
 restore reconstructs files.
 

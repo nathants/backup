@@ -314,24 +314,25 @@ func TestInitialPublicationNeverAdoptsExistingRemote(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := newIntegrationHarness(t)
-	config, err := os.ReadFile(h.configPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	config = bytes.ReplaceAll(config, []byte(h.bare), []byte(owner.bare))
-	if err := os.WriteFile(h.configPath, config, 0600); err != nil {
-		t.Fatal(err)
-	}
 	if _, err := initWithKeys(ctx, h.options, h.publicKey); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := Add(ctx, h.options, false); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Commit(ctx, h.options); err == nil {
+	// Another writer occupies the empty destination after preflight. The push
+	// boundary must still reject it and preserve uncertain publication state.
+	options := h.options
+	options.failurePoint = func(point string) error {
+		if point == "initial-remote-pinned" {
+			runGit(t, "--git-dir", h.bare, "fetch", owner.bare, "refs/heads/main:refs/heads/main")
+		}
+		return nil
+	}
+	if _, err := Commit(ctx, options); err == nil {
 		t.Fatal("first commit adopted or replaced an existing repository")
 	}
-	if got := strings.TrimSpace(runGit(t, "--git-dir", owner.bare, "rev-parse", "refs/heads/main")); got != published.CommitID {
+	if got := strings.TrimSpace(runGit(t, "--git-dir", h.bare, "rev-parse", "refs/heads/main")); got != published.CommitID {
 		t.Fatalf("changed existing remote: %s", got)
 	}
 	if err := Reset(h.options); err == nil {
@@ -354,7 +355,7 @@ func TestInitialPublicationNeverAdoptsExistingRemote(t *testing.T) {
 	if count, err := Find(h.options, ".*", published.CommitID, func(id string) error { resolved = id; return nil }, nil); err == nil || resolved != "" || count != 0 {
 		t.Fatalf("read exposed another repository: resolved=%s count=%d err=%v", resolved, count, err)
 	}
-	if got := strings.TrimSpace(runGit(t, "--git-dir", owner.bare, "rev-parse", "refs/heads/main")); got != published.CommitID {
+	if got := strings.TrimSpace(runGit(t, "--git-dir", h.bare, "rev-parse", "refs/heads/main")); got != published.CommitID {
 		t.Fatalf("read changed existing remote: %s", got)
 	}
 	if got := strings.TrimSpace(runGit(t, "-C", h.options.repositoryPath(), "rev-parse", "HEAD")); got != pending.LocalCommit {

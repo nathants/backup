@@ -13,6 +13,7 @@ import (
 	"backup/internal/format"
 	"backup/internal/localconfig"
 	"backup/internal/objectstore"
+	"backup/internal/repository"
 
 	"github.com/nathants/go-libsodium"
 )
@@ -162,7 +163,7 @@ func TestRotatedKeysRestoreAndRecoverMixedGenerations(t *testing.T) {
 	}
 }
 
-func TestHistoricalMetadataRepairUsesTodaysRecipients(t *testing.T) {
+func TestHistoricalMetadataRepairUsesCurrentLocalRecipients(t *testing.T) {
 	h := newIntegrationHarness(t)
 	ctx := context.Background()
 	genesis, err := initializePublished(ctx, h.options, h.publicKey)
@@ -186,6 +187,22 @@ func TestHistoricalMetadataRepairUsesTodaysRecipients(t *testing.T) {
 	if _, err := Commit(ctx, h.options); err != nil {
 		t.Fatal(err)
 	}
+	// A newer primary policy must not replace the validated local policy used
+	// for new encryption, even when repairing a still older historical edge.
+	head, history := testReadHead(t, h.options)
+	defer func() { _ = history.Close() }()
+	blobs := testStateBlobs(t, head.State)
+	remoteKey, _, err := libsodium.BoxKeypair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	blobs[".publickeys"] = []byte(fmt.Sprintf("%x\n", remoteKey))
+	repo := &repository.Managed{Directory: h.options.repositoryPath()}
+	remote, err := repo.CreateCommit(head.CommitID, blobs, "new remote recipients")
+	if err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, "--git-dir", h.bare, "fetch", repo.Directory, remote+":refs/heads/main")
 	t.Setenv("GIT_REMOTE_AWS_SECRETKEY", fmt.Sprintf("%x", sec[0][1]))
 	repaired, err := RepairMetadataEdge(ctx, h.options, "local", genesis.CommitID)
 	if err != nil {

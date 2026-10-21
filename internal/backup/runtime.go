@@ -620,63 +620,12 @@ func (run *runtime) historyValidator() repository.Validator {
 	}
 }
 
-func (run *runtime) validatedHead(fetch bool) (repository.ValidatedCommit, *repository.History, error) {
+// validatedHead reads only local history; only Pull adopts a primary tip.
+func (run *runtime) validatedHead() (repository.ValidatedCommit, *repository.History, error) {
 	if run.preparation != nil && run.preparation.GitRemote == "" {
 		return repository.ValidatedCommit{}, nil, fmt.Errorf("repository is local-only; run add and commit to publish the first backup")
 	}
-	if run.preparation != nil {
-		// First publication never adopts an unrelated remote's history.
-		fetch = false
-	}
 	run.options.progress.phasef("validating metadata history")
-	if fetch {
-		run.options.progress.phasef("fetching and validating primary metadata")
-		if err := run.repo.Fetch(); err != nil {
-			return repository.ValidatedCommit{}, nil, fmt.Errorf("fetch metadata: %w", err)
-		}
-		remoteRevision := "refs/remotes/origin/" + run.config.Branch
-		history, err := run.historyValidator().ValidateHistory(remoteRevision)
-		if err != nil {
-			return repository.ValidatedCommit{}, nil, err
-		}
-		remote, err := history.Tip()
-		if err != nil {
-			_ = history.Close()
-			return repository.ValidatedCommit{}, nil, err
-		}
-		localHead, localErr := run.repo.Head()
-		if localErr != nil {
-			_ = history.Close()
-			return repository.ValidatedCommit{}, nil, fmt.Errorf("resolve local metadata head: %w", localErr)
-		}
-		if localHead != remote.CommitID {
-			_, found, findErr := history.IndexOf(localHead)
-			if findErr != nil {
-				_ = history.Close()
-				return repository.ValidatedCommit{}, nil, findErr
-			}
-			if !found {
-				_ = history.Close()
-				return repository.ValidatedCommit{}, nil, fmt.Errorf("local metadata head %s is not an ancestor of validated remote head %s", localHead, remote.CommitID)
-			}
-			// Compare with the local base, not the fetched tree: a clean local
-			// checkout can legitimately differ from the newer remote revision.
-			status, err := run.repo.Status()
-			if err != nil {
-				_ = history.Close()
-				return repository.ValidatedCommit{}, nil, fmt.Errorf("inspect local metadata before fast-forward: %w", err)
-			}
-			if !status.Clean {
-				_ = history.Close()
-				return repository.ValidatedCommit{}, nil, fmt.Errorf("cannot fast-forward metadata over local changes %q; save edits separately and restore a clean local worktree before retrying", status.Paths)
-			}
-			if err := run.repo.ApplyCommit(remote.CommitID, localHead); err != nil {
-				_ = history.Close()
-				return repository.ValidatedCommit{}, nil, err
-			}
-		}
-		return remote, history, nil
-	}
 	head, err := run.repo.Head()
 	if err != nil {
 		return repository.ValidatedCommit{}, nil, err

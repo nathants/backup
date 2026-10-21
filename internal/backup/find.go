@@ -20,11 +20,10 @@ func Find(options Options, pattern, revision string, resolved func(string) error
 		return 0, err
 	}
 	defer func() { _ = run.close() }()
-	txn, err := run.loadTransaction()
-	if err != nil {
+	if _, err := run.loadTransaction(); err != nil {
 		return 0, err
 	}
-	head, history, err := run.validatedHead(txn == nil || !txn.LocalAccepted)
+	head, history, err := run.validatedHead()
 	if err != nil {
 		return 0, err
 	}

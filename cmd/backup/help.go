@@ -23,6 +23,10 @@ const addSummaryText = `summary:
   is plaintext bytes observed while planning, before compression and encryption;
   commit captures current bytes, so the upload can differ.`
 
+const localMetadataHelpText = `metadata:
+  Use validated local metadata without contacting the primary Git remote.
+  Run backup pull explicitly to update it; mirror access is separate.`
+
 const decryptionHelpText = `decryption:
   Configure exactly one nonempty GIT_REMOTE_AWS_SECRETKEY,
   GIT_REMOTE_AWS_SECRETKEY_FILE, or GIT_REMOTE_AWS_SECRETKEY_CMD source with an

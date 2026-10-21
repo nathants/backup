@@ -25,11 +25,20 @@ import (
 	"github.com/nathants/go-libsodium"
 )
 
-func TestAddRejectsCanceledContextBeforeFilesystemAccess(t *testing.T) {
+func TestPlanningAndPublicationRejectCanceledContextBeforeAccess(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := Add(ctx, Options{Root: filepath.Join(t.TempDir(), "missing")}, false); !errors.Is(err, context.Canceled) {
-		t.Fatalf("Add with canceled context returned %v", err)
+	options := Options{Root: filepath.Join(t.TempDir(), "missing")}
+	for name, operation := range map[string]func() error{
+		"add":    func() error { _, err := Add(ctx, options, false); return err },
+		"pull":   func() error { _, err := Pull(ctx, options); return err },
+		"commit": func() error { _, err := Commit(ctx, options); return err },
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := operation(); !errors.Is(err, context.Canceled) {
+				t.Fatalf("canceled operation returned %v", err)
+			}
+		})
 	}
 }
 
@@ -665,6 +674,11 @@ func TestSyncCopiesCompleteRevisionIdempotentlyAndNeverTrustsConflict(t *testing
 		t.Fatalf("commit with lagging destination: %#v %v", latest, err)
 	}
 
+	// Mirror synchronization and verification use the accepted local metadata,
+	// independently of primary Git availability.
+	if err := os.Rename(harness.bare, harness.bare+".offline"); err != nil {
+		t.Fatal(err)
+	}
 	constrained := actualOptions
 	constrained.SpaceReserveBytes = ^uint64(0)
 	if _, err := Sync(ctx, constrained, "local", "destination", latest.CommitID); err == nil || !strings.Contains(err.Error(), "stage sync object") {

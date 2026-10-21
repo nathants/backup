@@ -24,7 +24,7 @@ func Verify(ctx context.Context, options Options, minimumMirrors int, revision s
 	if err != nil {
 		return result, err
 	}
-	head, history, err := run.validatedHead(txn == nil || !txn.LocalAccepted)
+	head, history, err := run.validatedHead()
 	if err != nil {
 		return result, err
 	}

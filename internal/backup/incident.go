@@ -65,7 +65,7 @@ func (run *runtime) observeDataFailure(name, key string, failure error) (returnE
 	if !conclusiveObjectFailure(failure) {
 		return nil
 	}
-	head, history, err := run.validatedHead(false)
+	head, history, err := run.validatedHead()
 	if err != nil {
 		return err
 	}

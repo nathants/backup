@@ -27,7 +27,7 @@ func Sync(ctx context.Context, options Options, sourceName, destinationName, rev
 	if err != nil {
 		return result, err
 	}
-	head, history, err := run.validatedHead(txn == nil || !txn.LocalAccepted)
+	head, history, err := run.validatedHead()
 	if err != nil {
 		return result, err
 	}

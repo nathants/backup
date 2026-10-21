@@ -116,7 +116,7 @@ func TestCLILoggingMainEntryPoint(t *testing.T) {
 func TestCLILoggingEveryCommandAndPrivateFiles(t *testing.T) {
 	t.Setenv("GIT_REMOTE_AWS_SECRETKEY", "environment-secret-must-not-be-logged")
 	t.Setenv("BACKUP_SERVER_SECRET_KEY", "server-secret-must-not-be-logged")
-	for _, command := range []string{"help", "init", "add", "replan", "diff", "commit", "reset", "find", "restore", "verify", "sync", "repair", "repair data", "repair metadata", "recover", "server", "mirror-init"} {
+	for _, command := range []string{"help", "init", "add", "replan", "diff", "pull", "commit", "reset", "find", "restore", "verify", "sync", "repair", "repair data", "repair metadata", "recover", "server", "mirror-init"} {
 		t.Run(command, func(t *testing.T) {
 			home := t.TempDir()
 			t.Setenv("HOME", home)

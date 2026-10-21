@@ -49,28 +49,21 @@ func TestFetchedFastForwardPreservesDirtyMetadata(t *testing.T) {
 				}
 			}
 			before := snapshotTestMetadata(t, repoPath)
-			run, err := openRuntime(h.options, true)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer func() { _ = run.close() }()
+			options := h.options
 			materializing := false
-			run.repo.MaterializationFailurePoint = func(string) error {
-				materializing = true
+			options.failurePoint = func(point string) error {
+				materializing = materializing || strings.HasPrefix(point, "materialization-")
 				return nil
 			}
-			_, history, err := run.validatedHead(true)
-			if history != nil {
-				_ = history.Close()
-			}
+			_, err := Pull(context.Background(), options)
 			if err == nil || !strings.Contains(err.Error(), "local changes") || !strings.Contains(err.Error(), dirtyPath) {
 				t.Errorf("dirty fast-forward was not refused with its path: %v", err)
 			}
 			if materializing {
 				t.Error("dirty fast-forward began durable materialization")
 			}
-			if head, err := run.repo.Head(); err != nil || head != base {
-				t.Errorf("local head changed: %s %v", head, err)
+			if head := strings.TrimSpace(runGit(t, "-C", repoPath, "rev-parse", "HEAD")); head != base {
+				t.Errorf("local head changed: %s", head)
 			}
 			after := snapshotTestMetadata(t, repoPath)
 			if len(before) != len(after) {
@@ -85,7 +78,7 @@ func TestFetchedFastForwardPreservesDirtyMetadata(t *testing.T) {
 	}
 }
 
-func TestAddRefusesRemoteAdvanceWithoutLosingIgnoreOrPlan(t *testing.T) {
+func TestAddKeepsLocalBaseAndIgnoreAcrossRemoteAdvance(t *testing.T) {
 	h := newFetchTestHarness(t)
 	ctx := context.Background()
 	ignorePath := filepath.Join(h.options.repositoryPath(), "ignore")
@@ -113,25 +106,20 @@ func TestAddRefusesRemoteAdvanceWithoutLosingIgnoreOrPlan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	txnPath := filepath.Join(h.options.statePath(), transactionFilename)
-	planBefore, err := os.ReadFile(txnPath)
-	if err != nil {
-		t.Fatal(err)
-	}
 	base, _ := advanceTestMetadataRemote(t, h)
-	if _, err := Add(ctx, h.options, false); err == nil || !strings.Contains(err.Error(), "local changes") {
-		t.Errorf("add did not reject dirty fast-forward: %v", err)
+	if result, err := Add(ctx, h.options, false); err != nil || result.BaseCommit != base {
+		t.Errorf("add did not retain its local base: %+v %v", result, err)
 	}
 	if after, err := os.ReadFile(ignorePath); err != nil || !bytes.Equal(after, ignore) {
 		t.Errorf("local ignore was lost: %q %v", after, err)
 	}
-	if after, err := os.ReadFile(txnPath); err != nil || !bytes.Equal(after, planBefore) {
-		t.Errorf("existing add plan control was replaced: %v", err)
+	if txn := loadTestTransaction(t, h.options); txn.BaseCommit != base {
+		t.Errorf("add plan adopted remote changes: %s", txn.BaseCommit)
 	}
 	var after bytes.Buffer
 	_, err = DiffCandidate(h.options, func(diff Diff) error {
 		if diff.New != nil && diff.New.Path == "./secret" {
-			t.Error("refused add included excluded file in plan")
+			t.Error("add included excluded file in plan")
 		}
 		if diff.New != nil {
 			after.WriteString(diff.New.Path)
@@ -146,7 +134,7 @@ func TestAddRefusesRemoteAdvanceWithoutLosingIgnoreOrPlan(t *testing.T) {
 	}
 }
 
-func TestFindRefusesDirtyFastForwardThenAcceptsCleanRetry(t *testing.T) {
+func TestPullRefusesDirtyFastForwardThenAcceptsCleanRetry(t *testing.T) {
 	h := newFetchTestHarness(t)
 	base, remote := advanceTestMetadataRemote(t, h)
 	ignorePath := filepath.Join(h.options.repositoryPath(), "ignore")
@@ -158,22 +146,26 @@ func TestFindRefusesDirtyFastForwardThenAcceptsCleanRetry(t *testing.T) {
 	if err := os.WriteFile(ignorePath, local, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Find(h.options, ".", "HEAD", nil, nil); err == nil || !strings.Contains(err.Error(), "local changes") {
-		t.Errorf("find did not reject dirty fast-forward: %v", err)
+	var selected string
+	if _, err := Find(h.options, ".", "HEAD", func(id string) error { selected = id; return nil }, nil); err != nil || selected != base {
+		t.Errorf("find did not keep local metadata: %s %v", selected, err)
+	}
+	if _, err := Pull(context.Background(), h.options); err == nil || !strings.Contains(err.Error(), "local changes") {
+		t.Errorf("pull did not reject dirty fast-forward: %v", err)
 	}
 	if after, err := os.ReadFile(ignorePath); err != nil || !bytes.Equal(after, local) {
-		t.Errorf("find discarded local ignore: %q %v", after, err)
+		t.Errorf("pull discarded local ignore: %q %v", after, err)
 	}
 	if head := strings.TrimSpace(runGit(t, "-C", h.options.repositoryPath(), "rev-parse", "HEAD")); head != base {
-		t.Errorf("refused find advanced local head to %s", head)
+		t.Errorf("refused pull advanced local head to %s", head)
 	}
 	// Model the operator saving their edits separately and restoring the local
 	// base bytes. Comparing against the remote tree would wrongly reject this.
 	if err := os.WriteFile(ignorePath, prior, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Find(h.options, ".", "HEAD", nil, nil); err != nil {
-		t.Fatalf("clean fast-forward retry failed: %v", err)
+	if result, err := Pull(context.Background(), h.options); err != nil || result.PreviousCommit != base || result.CommitID != remote {
+		t.Fatalf("clean fast-forward retry failed: %+v %v", result, err)
 	}
 	if head := strings.TrimSpace(runGit(t, "-C", h.options.repositoryPath(), "rev-parse", "HEAD")); head != remote {
 		t.Fatalf("clean retry did not fast-forward: %s != %s", head, remote)

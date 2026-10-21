@@ -112,9 +112,10 @@ func TestRecoveryRestoreRunbook(t *testing.T) {
 	if err := os.Rename(remote, remote+".unavailable"); err != nil {
 		t.Fatal(err)
 	}
-	failure := runEnvFailure(t, "", environment, binary, "verify", "--root", source, "--config", config)
+	command("verify")
+	failure := runEnvFailure(t, "", environment, binary, "pull", "--root", source, "--config", config)
 	if !strings.Contains(failure, "fetch") {
-		t.Fatalf("outage did not reach primary fetch: %s", failure)
+		t.Fatalf("outage did not reach explicit primary fetch: %s", failure)
 	}
 	// Preserve, but stop using, every original source file and the old checkout.
 	if err := os.Rename(source, source+".unavailable"); err != nil {

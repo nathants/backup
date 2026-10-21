@@ -594,7 +594,7 @@ func TestIntegrityIncidentForwardRepairRestartsAtDurableBoundaries(t *testing.T)
 			if err != nil {
 				t.Fatal(err)
 			}
-			head, history, err := run.validatedHead(false)
+			head, history, err := run.validatedHead()
 			if err != nil {
 				t.Fatal(err)
 			}

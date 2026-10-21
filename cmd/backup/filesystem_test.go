@@ -71,6 +71,9 @@ func TestFilesystemCLIWithoutMountedDisk(t *testing.T) {
 	if !strings.Contains(committed, "disk") {
 		t.Fatalf("no completion: %s", committed)
 	}
+	if pulled := invoke("pull"); !strings.Contains(pulled, "no-changes\ttrue\n") {
+		t.Fatalf("unchanged primary pull: %s", pulled)
+	}
 	invoke("verify")
 	t.Setenv("GIT_REMOTE_AWS_SECRETKEY", fmt.Sprintf("%x", secret))
 	t.Setenv("GIT_REMOTE_AWS_SECRETKEY_FILE", "")

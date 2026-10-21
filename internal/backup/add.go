@@ -48,7 +48,7 @@ func Add(ctx context.Context, options Options, allowEmpty bool) (AddResult, erro
 			return AddResult{}, err
 		}
 	}
-	head, history, err := run.validatedHead(true)
+	head, history, err := run.validatedHead()
 	if err != nil {
 		return AddResult{}, err
 	}

@@ -27,11 +27,28 @@ func RepairDataPart(ctx context.Context, options Options, sourceMirror, packHash
 	if pending != nil && !pending.PushAttempted && !extending {
 		return result, fmt.Errorf("finish or reset the staged transaction before repair")
 	}
-	head, history, err := run.validatedHead(pending == nil || !pending.LocalAccepted)
+	head, history, err := run.validatedHead()
 	if err != nil {
 		return result, err
 	}
 	defer func() { _ = history.Close() }()
+	if extending && head.CommitID != pending.BaseCommit {
+		return result, run.movedBaseError(head.CommitID, pending)
+	}
+	if pending != nil && pending.PushAttempted && head.CommitID != pending.LocalCommit {
+		return result, fmt.Errorf("local metadata head moved from pending revision %s to %s; staging retained; preserve and inspect both histories before retrying repair", pending.LocalCommit, head.CommitID)
+	}
+	if pending == nil || extending {
+		// New and still-unpublished repairs must extend this exact local base.
+		// Previously attempted publication retains forward-repair reconciliation.
+		tip, err := run.remoteTip()
+		if err != nil {
+			return result, fmt.Errorf("check primary repair base: %w", err)
+		}
+		if tip != head.CommitID {
+			return result, fmt.Errorf("primary Git head %s is not local repair base %s; staging retained; inspect both histories, then resolve unpublished work and pull before retrying repair", tip, head.CommitID)
+		}
+	}
 	if err := run.requirePinnedMirrors(head.State); err != nil {
 		return result, err
 	}

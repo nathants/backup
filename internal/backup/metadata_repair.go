@@ -29,7 +29,9 @@ func RepairMetadataEdge(ctx context.Context, options Options, destinationMirror,
 	if err != nil {
 		return result, err
 	}
-	head, history, err := run.validatedHead(txn == nil || !txn.LocalAccepted)
+	// Select both the repair edge and its recipient policy from local history.
+	// Publication proof may fetch remote history, but must not materialize it.
+	head, history, err := run.validatedHead()
 	if err != nil {
 		return result, err
 	}
@@ -42,18 +44,22 @@ func RepairMetadataEdge(ctx context.Context, options Options, destinationMirror,
 		return result, err
 	}
 	pending := txn != nil && selected.CommitID == txn.LocalCommit
-	if pending {
+	// An add plan can name local history that has never been published.
+	// Confirm publication without changing the pinned local repair history.
+	if txn == nil || !txn.LocalAccepted || pending || head.CommitID != txn.LocalCommit {
 		_, remote, err := run.remoteHistory()
 		if err != nil {
 			return result, err
 		}
-		_, published, findErr := remote.IndexOf(selected.CommitID)
+		// Prove the whole local history used for selection and recipients,
+		// not just a historical edge beneath an unpublished local tip.
+		_, published, findErr := remote.IndexOf(head.CommitID)
 		_ = remote.Close()
 		if findErr != nil {
 			return result, findErr
 		}
 		if !published {
-			return result, fmt.Errorf("resolve pending Git publication before repairing its metadata edge")
+			return result, fmt.Errorf("resolve primary publication of local metadata head %s before metadata repair", head.CommitID)
 		}
 	}
 	selectedIndex, found, err := history.IndexOf(selected.CommitID)
@@ -113,7 +119,7 @@ func RepairMetadataEdge(ctx context.Context, options Options, destinationMirror,
 		return result, err
 	}
 	// This is new encryption even when the repaired Git edge is historical.
-	// Use today's validated recipient policy, not superseded historical keys.
+	// Use the current validated local policy, not historical or remote keys.
 	run.options.progress.phasef("rebuilding encrypted metadata edge")
 	built, err := metadatachain.Build(run.repo, selected.State.Format.RepositoryUUID, base, selected.CommitID, uint64(selectedIndex), head.State.PublicKeys, buildDirectory, partSize, ciphertextBudget)
 	if err != nil {

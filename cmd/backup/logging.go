@@ -73,7 +73,7 @@ func debugCommand(arguments []string) string {
 	switch arguments[0] {
 	case "help", "-h", "--help":
 		return "help"
-	case "init", "add", "replan", "diff", "commit", "reset", "find", "restore", "verify", "sync", "recover", "server", "mirror-init":
+	case "init", "add", "replan", "diff", "pull", "commit", "reset", "find", "restore", "verify", "sync", "recover", "server", "mirror-init":
 		return arguments[0]
 	case "repair":
 		if len(arguments) > 1 && (arguments[1] == "data" || arguments[1] == "metadata") {
