@@ -131,16 +131,14 @@ func scanRows(input io.Reader, limits Limits, visit func(record int, fields []st
 		if bytes.IndexByte(line, 0) >= 0 || bytes.IndexByte(line, '\r') >= 0 {
 			return fmt.Errorf("metadata record %d contains a forbidden control character", record)
 		}
-		fieldsBytes := bytes.Split(line, []byte{'\t'})
-		fields := make([]string, len(fieldsBytes))
-		for index, field := range fieldsBytes {
+		fields := strings.Split(string(line), "\t")
+		for index, field := range fields {
 			if len(field) == 0 {
 				return fmt.Errorf("metadata record %d field %d is empty", record, index+1)
 			}
 			if len(field) > limits.MaxFieldBytes {
 				return fmt.Errorf("metadata record %d field %d exceeds %d bytes", record, index+1, limits.MaxFieldBytes)
 			}
-			fields[index] = string(field)
 		}
 		if err := visit(record, fields); err != nil {
 			return err
@@ -202,6 +200,26 @@ func validateRawField(value string) error {
 		return fmt.Errorf("field starts with a UTF-8 BOM")
 	}
 	return nil
+}
+
+var lowerHexDigits = [256]bool{
+	'0': true, '1': true, '2': true, '3': true, '4': true,
+	'5': true, '6': true, '7': true, '8': true, '9': true,
+	'a': true, 'b': true, 'c': true, 'd': true, 'e': true, 'f': true,
+}
+
+// isLowerHex checks fixed-width hashes and identifiers without regexp overhead
+// on every catalog row. Only ASCII lowercase hexadecimal is canonical.
+func isLowerHex(value string, width int) bool {
+	if len(value) != width {
+		return false
+	}
+	for index := range len(value) {
+		if !lowerHexDigits[value[index]] {
+			return false
+		}
+	}
+	return true
 }
 
 func requireFieldCount(row []string, count, record int) error {

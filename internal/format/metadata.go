@@ -21,14 +21,9 @@ const (
 )
 
 var (
-	uuidPattern     = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
-	namePattern     = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,62}$`)
-	regionPattern   = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
-	objectIDPattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
-	blake2bPattern  = regexp.MustCompile(`^[0-9a-f]{128}$`)
-	sha256Pattern   = regexp.MustCompile(`^[0-9a-f]{64}$`)
-	md5Pattern      = regexp.MustCompile(`^[0-9a-f]{32}$`)
-	commitPattern   = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	uuidPattern   = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
+	namePattern   = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,62}$`)
+	regionPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 )
 
 type RepositoryFormat struct {
@@ -206,7 +201,7 @@ func validateIndexEntry(entry IndexEntry) error {
 	}
 	switch entry.Kind {
 	case KindFile:
-		if !strings.HasPrefix(entry.Ref, "blake2b:") || !blake2bPattern.MatchString(strings.TrimPrefix(entry.Ref, "blake2b:")) {
+		if !strings.HasPrefix(entry.Ref, "blake2b:") || !isLowerHex(strings.TrimPrefix(entry.Ref, "blake2b:"), 128) {
 			return fmt.Errorf("invalid file reference %q", entry.Ref)
 		}
 		if entry.Mode > 0o777 {
@@ -314,10 +309,10 @@ func ParseObjects(reader io.Reader, limits Limits) ([]ObjectEntry, error) {
 }
 
 func validateObjectEntry(entry ObjectEntry) error {
-	if !blake2bPattern.MatchString(entry.PlaintextHash) {
+	if !isLowerHex(entry.PlaintextHash, 128) {
 		return fmt.Errorf("invalid plaintext BLAKE2b %q", entry.PlaintextHash)
 	}
-	if !blake2bPattern.MatchString(entry.PackHash) {
+	if !isLowerHex(entry.PackHash, 128) {
 		return fmt.Errorf("invalid pack BLAKE2b %q", entry.PackHash)
 	}
 	return nil
@@ -368,10 +363,10 @@ func ParsePacks(reader io.Reader, limits Limits) ([]PackEntry, error) {
 }
 
 func validatePackEntry(entry PackEntry) error {
-	if !blake2bPattern.MatchString(entry.PackHash) || !blake2bPattern.MatchString(entry.PartHash) {
+	if !isLowerHex(entry.PackHash, 128) || !isLowerHex(entry.PartHash, 128) {
 		return fmt.Errorf("invalid BLAKE2b hash")
 	}
-	if !sha256Pattern.MatchString(entry.PartSHA256) || !md5Pattern.MatchString(entry.PartMD5) {
+	if !isLowerHex(entry.PartSHA256, 64) || !isLowerHex(entry.PartMD5, 32) {
 		return fmt.Errorf("invalid provider checksum")
 	}
 	if entry.PartCount == 0 || entry.PartNumber >= entry.PartCount {
@@ -380,7 +375,7 @@ func validatePackEntry(entry PackEntry) error {
 	if entry.PartSize == 0 {
 		return fmt.Errorf("encrypted pack part is empty")
 	}
-	if !objectIDPattern.MatchString(entry.ObjectID) {
+	if !isLowerHex(entry.ObjectID, 32) {
 		return fmt.Errorf("invalid object ID %q", entry.ObjectID)
 	}
 	return nil
@@ -540,7 +535,7 @@ func ValidateCatalogs(index []IndexEntry, objects []ObjectEntry, packs []PackEnt
 }
 
 func ObjectKey(partHash, objectID string) (string, error) {
-	if !blake2bPattern.MatchString(partHash) || !objectIDPattern.MatchString(objectID) {
+	if !isLowerHex(partHash, 128) || !isLowerHex(objectID, 32) {
 		return "", fmt.Errorf("invalid object hash or ID")
 	}
 	return "objects/" + partHash + "/" + objectID, nil

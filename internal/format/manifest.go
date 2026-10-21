@@ -158,7 +158,7 @@ func (manifest MetadataManifest) validate() error {
 	if !uuidPattern.MatchString(manifest.RepositoryUUID) {
 		return fmt.Errorf("invalid repository UUID %q", manifest.RepositoryUUID)
 	}
-	if !commitPattern.MatchString(manifest.TipCommit) {
+	if !isLowerHex(manifest.TipCommit, 64) {
 		return fmt.Errorf("invalid tip commit %q", manifest.TipCommit)
 	}
 	switch manifest.Kind {
@@ -167,13 +167,13 @@ func (manifest MetadataManifest) validate() error {
 			return fmt.Errorf("full bundle must be the sequence-zero genesis bundle with base commit -")
 		}
 	case BundleIncremental:
-		if manifest.Sequence == 0 || !commitPattern.MatchString(manifest.BaseCommit) || manifest.BaseCommit == manifest.TipCommit {
+		if manifest.Sequence == 0 || !isLowerHex(manifest.BaseCommit, 64) || manifest.BaseCommit == manifest.TipCommit {
 			return fmt.Errorf("incremental bundle has invalid sequence or base commit")
 		}
 	default:
 		return fmt.Errorf("unknown bundle kind %q", manifest.Kind)
 	}
-	if !blake2bPattern.MatchString(manifest.BundleHash) {
+	if !isLowerHex(manifest.BundleHash, 128) {
 		return fmt.Errorf("invalid bundle BLAKE2b %q", manifest.BundleHash)
 	}
 	if len(manifest.Parts) == 0 || len(manifest.Parts) > MaximumMetadataManifestParts {
@@ -190,7 +190,7 @@ func (manifest MetadataManifest) validate() error {
 		if part.Size == 0 {
 			return fmt.Errorf("metadata bundle part %d is empty", index)
 		}
-		if !objectIDPattern.MatchString(part.ObjectID) || !blake2bPattern.MatchString(part.Hash) || !sha256Pattern.MatchString(part.SHA256) || !md5Pattern.MatchString(part.MD5) {
+		if !isLowerHex(part.ObjectID, 32) || !isLowerHex(part.Hash, 128) || !isLowerHex(part.SHA256, 64) || !isLowerHex(part.MD5, 32) {
 			return fmt.Errorf("metadata bundle part %d has invalid identity or checksum", index)
 		}
 		if ^uint64(0)-total < part.Size {
@@ -205,14 +205,14 @@ func (manifest MetadataManifest) validate() error {
 }
 
 func MetadataPartKey(part ManifestPart) (string, error) {
-	if !blake2bPattern.MatchString(part.Hash) || !objectIDPattern.MatchString(part.ObjectID) {
+	if !isLowerHex(part.Hash, 128) || !isLowerHex(part.ObjectID, 32) {
 		return "", fmt.Errorf("invalid metadata part identity")
 	}
 	return "metadata/parts/" + part.Hash + "/" + part.ObjectID, nil
 }
 
 func MetadataManifestKey(tipCommit, manifestHash, objectID string) (string, error) {
-	if !commitPattern.MatchString(tipCommit) || !blake2bPattern.MatchString(manifestHash) || !objectIDPattern.MatchString(objectID) {
+	if !isLowerHex(tipCommit, 64) || !isLowerHex(manifestHash, 128) || !isLowerHex(objectID, 32) {
 		return "", fmt.Errorf("invalid metadata manifest identity")
 	}
 	return "metadata/manifests/" + tipCommit + "/" + manifestHash + "/" + objectID, nil
