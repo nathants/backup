@@ -8,7 +8,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/credentials v1.20.4
 	github.com/aws/aws-sdk-go-v2/service/s3 v1.113.1
 	github.com/aws/smithy-go v1.28.1
-	github.com/klauspost/compress v1.20.0
+	github.com/klauspost/compress v1.20.2
 	github.com/nathants/go-libsodium v0.0.0-20260907150908-165cd76c0d68
 	golang.org/x/crypto v0.57.0
 	golang.org/x/sys v0.48.0
